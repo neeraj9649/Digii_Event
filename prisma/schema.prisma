@@ -1,0 +1,458 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Scope {
+  ORGANISATION
+  ASSIGNED
+  DEPARTMENT
+  CITY
+  PROGRAMME
+}
+
+enum JobState {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum ApprovalState {
+  PENDING
+  APPROVED
+  REJECTED
+  REVISION
+}
+
+model Organisation {
+  id          String          @id @default(uuid()) @db.Uuid
+  slug        String          @unique @db.VarChar(60)
+  name        String          @db.VarChar(160)
+  timezone    String          @default("Asia/Kolkata")
+  currency    String          @default("INR") @db.Char(3)
+  demo        Boolean         @default(false)
+  createdAt   DateTime        @default(now())
+  memberships Membership[]
+  roles       Role[]
+  records     Record[]
+  stages      Stage[]
+  activities  Activity[]
+  jobs        Job[]
+  settings    Setting[]
+  rules       AutomationRule[]
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique @db.VarChar(254)
+  name         String       @db.VarChar(160)
+  passwordHash String
+  mfaSecret    String?
+  mfaLastStep  BigInt       @default(-1)
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+}
+
+model Membership {
+  organisationId String           @db.Uuid
+  userId         String           @db.Uuid
+  active         Boolean          @default(true)
+  city           String?
+  departmentId   String?          @db.Uuid
+  programmeId    String?          @db.Uuid
+  portalKind     String?
+  subjectId      String?          @db.Uuid
+  createdAt      DateTime         @default(now())
+  organisation   Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  roles          MembershipRole[]
+  directGrants   MembershipGrant[]
+  sessions       Session[]
+  notifications  Notification[]
+  views          SavedView[]
+  subject        Record?          @relation("portalSubject", fields: [organisationId, subjectId], references: [organisationId, id], onDelete: Restrict)
+  department     Record?          @relation("memberDepartment", fields: [organisationId, departmentId], references: [organisationId, id], onDelete: Restrict)
+  programme      Record?          @relation("memberProgramme", fields: [organisationId, programmeId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, userId])
+  @@index([userId, active])
+}
+
+model Role {
+  id             String           @id @default(uuid()) @db.Uuid
+  organisationId String           @db.Uuid
+  name           String
+  systemKey      String?
+  requiresMfa    Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+  organisation   Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  grants         RoleGrant[]
+  members        MembershipRole[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, name])
+  @@unique([organisationId, systemKey])
+}
+
+model RoleGrant {
+  roleId String @db.Uuid
+  module String
+  action String
+  scope  Scope  @default(ORGANISATION)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, module, action, scope])
+}
+
+model MembershipRole {
+  organisationId String     @db.Uuid
+  userId         String     @db.Uuid
+  roleId         String     @db.Uuid
+  membership     Membership @relation(fields: [organisationId, userId], references: [organisationId, userId], onDelete: Cascade)
+  role           Role       @relation(fields: [organisationId, roleId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, userId, roleId])
+  @@index([organisationId, roleId])
+}
+
+model MembershipGrant {
+  organisationId String     @db.Uuid
+  userId         String     @db.Uuid
+  module         String
+  action         String
+  scope          Scope      @default(ASSIGNED)
+  membership     Membership @relation(fields: [organisationId, userId], references: [organisationId, userId], onDelete: Cascade)
+
+  @@id([organisationId, userId, module, action, scope])
+}
+
+model Session {
+  tokenHash      String     @id @db.Char(64)
+  organisationId String     @db.Uuid
+  userId         String     @db.Uuid
+  expiresAt      DateTime
+  mfa            Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+  membership     Membership @relation(fields: [organisationId, userId], references: [organisationId, userId], onDelete: Cascade)
+
+  @@index([organisationId, userId])
+  @@index([expiresAt])
+}
+
+model Stage {
+  organisationId String       @db.Uuid
+  kind           String
+  key            String
+  label          String
+  position       Int
+  active         Boolean      @default(true)
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  records        Record[]
+
+  @@id([organisationId, kind, key])
+  @@index([organisationId, kind, active, position])
+}
+
+model Record {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  kind           String
+  title          String       @db.VarChar(200)
+  status         String
+  city           String?
+  departmentId   String?      @db.Uuid
+  programmeId    String?      @db.Uuid
+  ownerId        String?      @db.Uuid
+  createdBy      String       @db.Uuid
+  updatedBy      String       @db.Uuid
+  description    String       @default("")
+  details        Json         @default("{}")
+  uniqueKey      String?
+  startAt        DateTime?
+  dueAt          DateTime?
+  amountMinor    BigInt?
+  currency       String?      @db.Char(3)
+  visibility     String       @default("INTERNAL")
+  version        Int          @default(1)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  archivedAt     DateTime?
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  stage          Stage        @relation(fields: [organisationId, kind, status], references: [organisationId, kind, key], onDelete: Restrict)
+  outgoing       RecordLink[] @relation("outgoing")
+  incoming       RecordLink[] @relation("incoming")
+  portalMembers  Membership[] @relation("portalSubject")
+  departmentMembers Membership[] @relation("memberDepartment")
+  programmeMembers Membership[] @relation("memberProgramme")
+  activities     Activity[]
+  approvals      Approval[]
+  event          EventData?
+  registration   Registration[]
+  document       DocumentVersion[]
+  communications Communication[]
+  finance        FinanceEntry?
+  assignments    Assignment[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, kind, uniqueKey])
+  @@index([organisationId, kind, archivedAt, updatedAt, id])
+  @@index([organisationId, kind, status, archivedAt])
+  @@index([organisationId, kind, startAt])
+  @@index([organisationId, ownerId, kind])
+  @@index([organisationId, departmentId, kind])
+  @@index([organisationId, programmeId, kind])
+  @@index([organisationId, city, kind])
+}
+
+model RecordLink {
+  organisationId String @db.Uuid
+  sourceId       String @db.Uuid
+  targetId       String @db.Uuid
+  relation       String
+  createdAt      DateTime @default(now())
+  source         Record @relation("outgoing", fields: [organisationId, sourceId], references: [organisationId, id], onDelete: Restrict)
+  target         Record @relation("incoming", fields: [organisationId, targetId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, sourceId, relation, targetId])
+  @@index([organisationId, targetId, relation])
+}
+
+model Assignment {
+  organisationId String @db.Uuid
+  recordId       String @db.Uuid
+  userId         String @db.Uuid
+  record         Record @relation(fields: [organisationId, recordId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, recordId, userId])
+  @@index([organisationId, userId])
+}
+
+model Activity {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  recordId       String?      @db.Uuid
+  actorId        String?      @db.Uuid
+  action         String
+  changes        Json         @default("{}")
+  security       Boolean      @default(false)
+  occurredAt     DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  record         Record?      @relation(fields: [organisationId, recordId], references: [organisationId, id], onDelete: Restrict)
+
+  @@index([organisationId, security, occurredAt])
+  @@index([organisationId, recordId, occurredAt])
+}
+
+model Approval {
+  id             String        @id @default(uuid()) @db.Uuid
+  organisationId String        @db.Uuid
+  recordId       String        @db.Uuid
+  requestedBy    String        @db.Uuid
+  approverId     String?       @db.Uuid
+  targetStatus   String
+  level          Int           @default(1)
+  totalLevels    Int           @default(1)
+  state          ApprovalState @default(PENDING)
+  decisionNote   String?
+  requestedAt    DateTime      @default(now())
+  decidedAt      DateTime?
+  record         Record        @relation(fields: [organisationId, recordId], references: [organisationId, id], onDelete: Restrict)
+
+  @@index([organisationId, state, requestedAt])
+  @@index([organisationId, recordId])
+}
+
+model EventData {
+  organisationId      String         @db.Uuid
+  recordId            String         @db.Uuid
+  publicKey           String         @unique @default(uuid()) @db.Uuid
+  registrationOpen    Boolean        @default(false)
+  registrationUntil   DateTime?
+  capacity            Int            @default(0)
+  requireApproval     Boolean        @default(true)
+  actualStudents      Int            @default(0)
+  record              Record         @relation(fields: [organisationId, recordId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, recordId])
+}
+
+model Registration {
+  id              String        @id @default(uuid()) @db.Uuid
+  organisationId  String        @db.Uuid
+  eventId         String        @db.Uuid
+  reference       String        @unique @default(uuid()) @db.Uuid
+  withdrawalKey   String        @unique @default(uuid()) @db.Uuid
+  requestKey      String?
+  requestHash     String?
+  displayName     String        @db.VarChar(100)
+  partySize       Int           @default(1)
+  status          String        @default("PENDING")
+  consentAt       DateTime
+  checkedInAt     DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime      @default(now())
+  event           Record        @relation(fields: [organisationId, eventId], references: [organisationId, id], onDelete: Restrict)
+  certificates    Certificate[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId, eventId, status])
+  @@unique([organisationId, eventId, requestKey])
+}
+
+model Certificate {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  registrationId String      @db.Uuid
+  verificationKey String     @unique @default(uuid()) @db.Uuid
+  issuedAt       DateTime     @default(now())
+  revokedAt      DateTime?
+  registration   Registration @relation(fields: [organisationId, registrationId], references: [organisationId, id], onDelete: Restrict)
+
+  @@unique([organisationId, registrationId])
+}
+
+model FinanceEntry {
+  organisationId String  @db.Uuid
+  recordId       String  @db.Uuid
+  account        String
+  direction      String
+  minor          BigInt
+  currency       String  @db.Char(3)
+  postedAt       DateTime @default(now())
+  record         Record  @relation(fields: [organisationId, recordId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, recordId])
+  @@index([organisationId, account, postedAt])
+}
+
+model DocumentVersion {
+  organisationId String   @db.Uuid
+  recordId       String   @db.Uuid
+  number         Int
+  fileName       String
+  mime           String
+  size           Int
+  objectKey      String   @unique
+  uploadedBy     String   @db.Uuid
+  createdAt      DateTime @default(now())
+  record         Record   @relation(fields: [organisationId, recordId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, recordId, number])
+}
+
+model Communication {
+  organisationId String    @db.Uuid
+  recordId       String    @db.Uuid
+  channel        String
+  recipient      String
+  state          String    @default("QUEUED")
+  providerId     String?
+  attemptCount   Int       @default(0)
+  sentAt         DateTime?
+  updatedAt      DateTime  @updatedAt
+  record         Record    @relation(fields: [organisationId, recordId], references: [organisationId, id], onDelete: Restrict)
+
+  @@id([organisationId, recordId])
+  @@index([channel, providerId])
+}
+
+model Notification {
+  id             String     @id @default(uuid()) @db.Uuid
+  organisationId String     @db.Uuid
+  userId         String     @db.Uuid
+  title          String
+  href           String?
+  priority       String     @default("normal")
+  readAt         DateTime?
+  createdAt      DateTime   @default(now())
+  membership     Membership @relation(fields: [organisationId, userId], references: [organisationId, userId], onDelete: Restrict)
+
+  @@index([organisationId, userId, readAt, createdAt])
+}
+
+model Setting {
+  organisationId String       @db.Uuid
+  key            String
+  value          Json
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@id([organisationId, key])
+}
+
+model SavedView {
+  id             String     @id @default(uuid()) @db.Uuid
+  organisationId String     @db.Uuid
+  userId         String     @db.Uuid
+  kind           String
+  name           String
+  query          Json
+  membership     Membership @relation(fields: [organisationId, userId], references: [organisationId, userId], onDelete: Cascade)
+
+  @@unique([organisationId, userId, kind, name])
+}
+
+model AutomationRule {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  title          String
+  kind           String
+  trigger        String
+  status         String?
+  action         String
+  delayMinutes   Int          @default(0)
+  targetUserId   String?      @db.Uuid
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, kind, trigger, active])
+}
+
+model Job {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @db.Uuid
+  type           String
+  dedupeKey      String
+  payload        Json
+  state          JobState     @default(PENDING)
+  attempts       Int          @default(0)
+  maxAttempts    Int          @default(5)
+  runAt          DateTime     @default(now())
+  leasedUntil    DateTime?
+  leaseToken     String?      @db.Uuid
+  lastError      String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, dedupeKey])
+  @@index([state, runAt])
+  @@index([state, leasedUntil])
+  @@index([organisationId, createdAt])
+}
+
+model RateBucket {
+  key         String   @id
+  count       Int
+  expiresAt   DateTime
+  @@index([expiresAt])
+}
+
+model Idempotency {
+  organisationId String   @db.Uuid
+  userId         String   @db.Uuid
+  key            String
+  hash           String
+  recordId       String   @db.Uuid
+  createdAt      DateTime @default(now())
+
+  @@id([organisationId, userId, key])
+  @@index([createdAt])
+}

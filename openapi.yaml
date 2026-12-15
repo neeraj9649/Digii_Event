@@ -1,0 +1,87 @@
+openapi: 3.1.0
+info:
+  title: SchoolBridge external API
+  version: 0.1.0
+paths:
+  /api/public/registration/{key}:
+    parameters:
+      - $ref: '#/components/parameters/Key'
+    get:
+      summary: Show public group registration information for an event
+      responses:
+        '200':
+          description: Event title, dates and registration availability
+        '404':
+          description: Missing or unavailable event
+    post:
+      summary: Register an authorised school group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, size, authorised]
+              properties:
+                label: { type: string, minLength: 2, maxLength: 100 }
+                size: { type: integer, minimum: 1, maximum: 100 }
+                authorised: { const: true }
+      responses:
+        '201':
+          description: Check-in reference, private withdrawal key, and a confirmed, pending, or waitlisted status
+        '409':
+          description: Registration unavailable
+        '422':
+          description: Invalid input
+        '429':
+          description: Request limit reached
+  /api/public/withdraw/{key}:
+    parameters:
+      - $ref: '#/components/parameters/Key'
+    post:
+      summary: Withdraw registration consent by the private withdrawal key
+      responses:
+        '200':
+          description: Registration withdrawn
+        '404':
+          description: Missing or withdrawn registration
+  /api/public/certificate/{key}:
+    parameters:
+      - $ref: '#/components/parameters/Key'
+    get:
+      summary: Verify a certificate by verification key
+      responses:
+        '200':
+          description: Validity and issue date
+        '404':
+          description: Missing or revoked certificate
+  /api/webhooks/whatsapp:
+    get:
+      summary: Verify the Meta webhook subscription
+      parameters:
+        - { in: query, name: hub.mode, required: true, schema: { type: string } }
+        - { in: query, name: hub.verify_token, required: true, schema: { type: string } }
+        - { in: query, name: hub.challenge, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Plain-text provider challenge
+        '403':
+          description: Challenge verification failed
+    post:
+      summary: Receive signature-verified Meta delivery statuses
+      parameters:
+        - { in: header, name: X-Hub-Signature-256, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Status updates processed
+        '401':
+          description: Signature mismatch
+components:
+  parameters:
+    Key:
+      in: path
+      name: key
+      required: true
+      schema:
+        type: string
+        format: uuid

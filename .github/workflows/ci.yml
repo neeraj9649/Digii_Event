@@ -1,0 +1,58 @@
+name: Verify
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_USER: schoolbridge
+          POSTGRES_PASSWORD: ci-local-only
+          POSTGRES_DB: schoolbridge_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U schoolbridge -d schoolbridge_test"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://schoolbridge:ci-local-only@localhost:5432/schoolbridge_test
+      RUN_DATABASE_TESTS: "true"
+      APP_ENCRYPTION_KEY: 14589c328ec8477ab6588496f8762113a14589c328ec8477ab6588496f8762113a
+      APP_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:migrate
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npx playwright install --with-deps chromium
+      - name: Create isolated browser fixtures
+        run: |
+          PGPASSWORD=ci-local-only createdb -h localhost -U schoolbridge schoolbridge_demo
+          export DATABASE_URL=postgresql://schoolbridge:ci-local-only@localhost:5432/schoolbridge_demo
+          export ALLOW_DEMO_SEED=true
+          export DEMO_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          export DEMO_AUTHENTICATOR_FILE="$RUNNER_TEMP/schoolbridge-totp"
+          echo "::add-mask::$DEMO_ADMIN_PASSWORD"
+          for setting in DATABASE_URL ALLOW_DEMO_SEED DEMO_ADMIN_PASSWORD DEMO_AUTHENTICATOR_FILE; do
+            printf '%s=%s\n' "$setting" "${!setting}" >> "$GITHUB_ENV"
+          done
+          npm run db:migrate
+          npm run db:seed
+      - name: Browser checks
+        run: |
+          npm run start &
+          curl --retry 20 --retry-connrefused --fail --silent http://localhost:3000/login > /dev/null
+          npm run test:e2e
